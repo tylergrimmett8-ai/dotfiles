@@ -1,0 +1,72 @@
+---
+# site.yml — the Week 7 install.sh, rewritten as desired state.
+#
+# The script said "do these steps". This says "the machine should look like
+# this", and Ansible works out what (if anything) is missing. That is why the
+# second run reports changed=0: every task asks about the current state before
+# it acts.
+#
+# Usage:
+#   ansible-playbook -i inventory.ini site.yml --check    # dry run
+#   ansible-playbook -i inventory.ini site.yml            # converge
+#
+- name: Week 7 workstation setup
+  hosts: workstations
+  become: true
+
+  vars:
+    # The tools the old script installed, plus the web server whose service
+    # this playbook enables. Naming them in one list is what makes the task
+    # below loop-free and readable.
+    tools:
+      - git
+      - micro
+      - tmux
+      - nginx
+
+    # Dotfiles kept in this repo and placed into the target's home.
+    managed_dotfiles:
+      - bashrc
+
+  tasks:
+    - name: Install the tools
+      ansible.builtin.apt:
+        name: "{{ tools }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        # bullseye is now oldoldstable: its security pool is missing
+        # packages its own index still advertises, so pin to stable.
+        default_release: bullseye
+
+    - name: Place the managed dotfiles
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "/root/.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      loop: "{{ managed_dotfiles }}"
+
+    - name: Deploy a page that proves the box is configured
+      ansible.builtin.copy:
+        content: |
+          <!doctype html>
+          <html lang="en">
+            <head><meta charset="utf-8"><title>configured</title></head>
+            <body>
+              <h1>{{ inventory_hostname }} is configured</h1>
+              <p>Managed by Ansible. Tools: {{ tools | join(', ') }}.</p>
+            </body>
+          </html>
+        dest: /var/www/html/index.html
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Ensure the web service is enabled and running
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
